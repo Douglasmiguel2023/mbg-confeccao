@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { upload } from "@vercel/blob/client";
 import type { Manifest, MediaItem } from "@/lib/types";
 
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -378,6 +379,48 @@ export default function AdminPage() {
     }
   }
 
+  /**
+   * Video upload — direct from the browser to Blob storage.
+   * A video sent through /api/media/upload fails: Vercel rejects
+   * function request bodies over ~4.5 MB (FUNCTION_PAYLOAD_TOO_LARGE),
+   * and the video is 5.4 MB. Client upload skips the function entirely,
+   * so videos up to 20 MB go through. The manifest is updated by the
+   * server when the upload completes (see upload-token route).
+   */
+  async function handleVideoUpload(file: File): Promise<boolean> {
+    setError("");
+    setSuccess("");
+    if (!file.type.startsWith("video/")) {
+      setError("Escolha um arquivo de vídeo.");
+      return false;
+    }
+    if (file.size > MAX_VIDEO_BYTES) {
+      setError("Vídeo maior que 20 MB.");
+      return false;
+    }
+    setBusy(true);
+    try {
+      const safe = file.name
+        .split(/[\\/]/)
+        .pop()
+        ?.replace(/[^a-zA-Z0-9._-]/g, "-")
+        .toLowerCase();
+      await upload(`mbg/${crypto.randomUUID()}-${safe || "video.mp4"}`, file, {
+        access: "public",
+        handleUploadUrl: "/api/media/upload-token",
+        multipart: true,
+      });
+      await refreshManifest();
+      setSuccess("Salvo! O link já está atualizado.");
+      return true;
+    } catch {
+      setError("Falha no upload. Tente de novo.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleRemove(kind: Exclude<Kind, "video">, index: number) {
     if (!window.confirm("Remover esta foto?")) return;
     setError("");
@@ -512,7 +555,7 @@ export default function AdminPage() {
               type="button"
               disabled={busy}
               onClick={async () => {
-                const ok = await handleUpload("video", pendingVideo.file);
+                const ok = await handleVideoUpload(pendingVideo.file);
                 if (ok) {
                   URL.revokeObjectURL(pendingVideo.preview);
                   setPendingVideo(null);
