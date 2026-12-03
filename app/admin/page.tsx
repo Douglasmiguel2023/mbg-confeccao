@@ -121,11 +121,86 @@ function Slot({
   kind: Exclude<Kind, "video">;
   full: boolean;
   busy: boolean;
-  onUpload: (kind: Kind, file: File, slot?: number) => void;
+  onUpload: (kind: Kind, file: File, slot?: number) => Promise<boolean>;
   onRemove: (kind: Exclude<Kind, "video">, index: number) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<{ file: File; preview: string } | null>(null);
   const id = `file-${kind}-${index}`;
+
+  function pickFile(f: File) {
+    if (pending) URL.revokeObjectURL(pending.preview);
+    setPending({ file: f, preview: URL.createObjectURL(f) });
+  }
+
+  function cancelPending() {
+    if (pending) URL.revokeObjectURL(pending.preview);
+    setPending(null);
+  }
+
+  async function savePending() {
+    if (!pending) return;
+    const ok = await onUpload(kind, pending.file, item ? index : undefined);
+    if (ok) cancelPending();
+  }
+
+  const inputEl = (
+    <input
+      id={id}
+      ref={inputRef}
+      type="file"
+      accept="image/*"
+      style={{ display: "none" }}
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        if (f) pickFile(f);
+        e.target.value = "";
+      }}
+    />
+  );
+
+  if (pending) {
+    return (
+      <div style={slotStyle}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={pending.preview}
+          alt=""
+          style={{ width: "100%", height: "100%", objectFit: "cover", position: "absolute", inset: 0 }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            inset: "auto 0 0 0",
+            display: "flex",
+            gap: 4,
+            justifyContent: "center",
+            padding: 4,
+            background: "rgba(0,0,0,.65)",
+          }}
+        >
+          <button
+            type="button"
+            disabled={busy}
+            onClick={savePending}
+            style={{ ...smallButton, padding: "4px 8px", fontSize: 12 }}
+          >
+            {busy ? "Salvando…" : "Salvar"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={cancelPending}
+            style={{ ...dangerButton, padding: "4px 8px", fontSize: 12 }}
+          >
+            Cancelar
+          </button>
+        </div>
+        {inputEl}
+      </div>
+    );
+  }
+
   return (
     <div style={slotStyle}>
       {item ? (
@@ -164,18 +239,7 @@ function Slot({
               Remover
             </button>
           </div>
-          <input
-            id={id}
-            ref={inputRef}
-            type="file"
-            accept="image/*"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) onUpload(kind, f, index);
-              e.target.value = "";
-            }}
-          />
+          {inputEl}
         </>
       ) : (
         <>
@@ -190,18 +254,7 @@ function Slot({
           >
             Adicionar foto
           </button>
-          <input
-            id={id}
-            ref={inputRef}
-            type="file"
-            accept="image/*"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) onUpload(kind, f);
-              e.target.value = "";
-            }}
-          />
+          {inputEl}
         </>
       )}
     </div>
@@ -215,8 +268,10 @@ export default function AdminPage() {
   const [loginError, setLoginError] = useState("");
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const [pendingVideo, setPendingVideo] = useState<{ file: File; preview: string } | null>(null);
 
   const refreshManifest = useCallback(async () => {
     const res = await fetch("/api/manifest", { cache: "no-store" });
@@ -274,25 +329,26 @@ export default function AdminPage() {
     setManifest(null);
   }
 
-  async function handleUpload(kind: Kind, file: File, slot?: number) {
+  async function handleUpload(kind: Kind, file: File, slot?: number): Promise<boolean> {
     setError("");
+    setSuccess("");
     if (kind === "video") {
       if (!file.type.startsWith("video/")) {
         setError("Escolha um arquivo de vídeo.");
-        return;
+        return false;
       }
       if (file.size > MAX_VIDEO_BYTES) {
         setError("Vídeo maior que 20 MB.");
-        return;
+        return false;
       }
     } else {
       if (!file.type.startsWith("image/")) {
         setError("Escolha uma imagem.");
-        return;
+        return false;
       }
       if (file.size > MAX_PHOTO_BYTES) {
         setError("Foto maior que 10 MB.");
-        return;
+        return false;
       }
     }
     setBusy(true);
@@ -309,11 +365,14 @@ export default function AdminPage() {
           data?.error ??
             (res.status === 413 ? "Arquivo muito grande." : "Falha no upload. Tente de novo."),
         );
-        return;
+        return false;
       }
       await refreshManifest();
+      setSuccess("Salvo! O link já está atualizado.");
+      return true;
     } catch {
       setError("Falha no upload. Tente de novo.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -392,11 +451,17 @@ export default function AdminPage() {
         </button>
       </div>
       <p style={{ color: "#aaa" }}>
-        Troque as mídias do link. O link público atualiza sozinho, sem republicar.
+        Escolha a foto ou o vídeo e toque em Salvar — o link público atualiza sozinho, sem
+        republicar.
       </p>
       {error && (
         <p role="alert" style={{ color: "#f08888", background: "#2a1515", padding: 12, borderRadius: 10 }}>
           {error}
+        </p>
+      )}
+      {success && (
+        <p role="status" style={{ color: "#8fce8f", background: "#12261a", padding: 12, borderRadius: 10 }}>
+          {success}
         </p>
       )}
 
@@ -406,7 +471,16 @@ export default function AdminPage() {
         <p style={{ color: "#aaa", marginTop: 0, fontSize: 14 }}>
           Um único vídeo — serve para o carregamento e para a moldura (arco). Máx. 20 MB.
         </p>
-        {manifest?.video ? (
+        {pendingVideo ? (
+          <video
+            src={pendingVideo.preview}
+            controls
+            playsInline
+            muted
+            loop
+            style={{ width: "100%", maxWidth: 360, borderRadius: 10, display: "block" }}
+          />
+        ) : manifest?.video ? (
           <video
             src={manifest.video}
             controls
@@ -425,18 +499,51 @@ export default function AdminPage() {
           style={{ display: "none" }}
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) handleUpload("video", f);
+            if (f) {
+              if (pendingVideo) URL.revokeObjectURL(pendingVideo.preview);
+              setPendingVideo({ file: f, preview: URL.createObjectURL(f) });
+            }
             e.target.value = "";
           }}
         />
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => videoInputRef.current?.click()}
-          style={{ ...button, marginTop: 12 }}
-        >
-          Substituir vídeo
-        </button>
+        {pendingVideo ? (
+          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                const ok = await handleUpload("video", pendingVideo.file);
+                if (ok) {
+                  URL.revokeObjectURL(pendingVideo.preview);
+                  setPendingVideo(null);
+                }
+              }}
+              style={button}
+            >
+              {busy ? "Salvando…" : "Salvar vídeo"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                URL.revokeObjectURL(pendingVideo.preview);
+                setPendingVideo(null);
+              }}
+              style={dangerButton}
+            >
+              Cancelar
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => videoInputRef.current?.click()}
+            style={{ ...button, marginTop: 12 }}
+          >
+            Substituir vídeo
+          </button>
+        )}
       </section>
 
       {/* (b) Carrosséis + (c) Leque */}
