@@ -105,6 +105,14 @@ export async function saveManifest(m: Manifest): Promise<void> {
     await put("manifest.json", json, {
       access: "public",
       addRandomSuffix: false,
+      // REQUIRED: server-side put() refuses to overwrite an existing
+      // blob unless allowOverwrite is set. Without this, the FIRST
+      // manifest write succeeds and EVERY later save fails with 409
+      // "Blob already exists" — which is exactly what happened on
+      // 2026-12-03: 8 uploads landed in Blob, the manifest stayed
+      // frozen at the 09:29 HEVC version, and the video callback
+      // failed silently while the panel still showed "Salvo!".
+      allowOverwrite: true,
       contentType: "application/json",
     });
     return;

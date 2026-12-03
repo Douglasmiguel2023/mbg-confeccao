@@ -275,7 +275,7 @@ export default function AdminPage() {
   const [pendingVideo, setPendingVideo] = useState<{ file: File; preview: string } | null>(null);
 
   const refreshManifest = useCallback(async () => {
-    const res = await fetch("/api/manifest", { cache: "no-store" });
+    const res = await fetch(`/api/manifest?t=${Date.now()}`, { cache: "no-store" });
     if (res.ok) setManifest((await res.json()) as Manifest);
   }, []);
 
@@ -405,11 +405,22 @@ export default function AdminPage() {
         .pop()
         ?.replace(/[^a-zA-Z0-9._-]/g, "-")
         .toLowerCase();
-      await upload(`mbg/${crypto.randomUUID()}-${safe || "video.mp4"}`, file, {
+      const blob = await upload(`mbg/${crypto.randomUUID()}-${safe || "video.mp4"}`, file, {
         access: "public",
         handleUploadUrl: "/api/media/upload-token",
         multipart: true,
       });
+      // Update the manifest directly with the uploaded blob URL.
+      // Do NOT rely on the Blob "upload completed" server callback:
+      // it silently failed on 2026-12-03 (panel said "Salvo!" while the
+      // manifest kept the old video). If this call fails, the user sees
+      // an error instead of a false success.
+      const res = await fetch("/api/media/set-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: blob.url }),
+      });
+      if (!res.ok) throw new Error("set-video failed");
       await refreshManifest();
       setSuccess("Salvo! O link já está atualizado.");
       return true;
